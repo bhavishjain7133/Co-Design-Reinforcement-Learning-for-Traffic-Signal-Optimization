@@ -1,0 +1,9 @@
+# Tested versions (Python 3.12-3.14, Windows / Linux, CPU only)
+eclipse-sumo==1.29.0
+libsumo==1.29.0
+torch==2.15.0
+numpy==2.5.5
+scipy==1.18.1
+pandas==3.1.2
+matplotlib==3.11.2
+pytest==9.2.0

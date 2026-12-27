@@ -1,0 +1,10 @@
+# Only the code that goes into the manuscript appendix is published.
+/*
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/run.py
+!/src/
+!/tests/
+__pycache__/
+*.pyc
