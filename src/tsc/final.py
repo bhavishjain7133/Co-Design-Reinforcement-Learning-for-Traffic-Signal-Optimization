@@ -45,7 +45,9 @@ def _final_delta(run_dir: Path) -> float:
     return float(h[-1]["delta"])
 
 
-def final_eval(scenario: str, workers: int = 2, n_test: int = 50) -> pd.DataFrame:
+def final_eval(scenario: str, workers: int = 2, n_test: int = 50, only: str | None = None) -> pd.DataFrame:
+    """Test evaluation of every run (50 test seeds). only = a co-design folder name: evaluate just that
+    folder and replace its rows in the existing runs/final/<scenario>.csv (other rows kept unchanged)."""
     seeds = C.TEST_SEEDS[:n_test]
     rows = []
     with make_pool(scenario, workers) as pool:
@@ -55,22 +57,22 @@ def final_eval(scenario: str, workers: int = 2, n_test: int = 50) -> pd.DataFram
                          "test_seed": s, "J_Q": float(v)} for s, v in zip(seeds, j))
             print(f"{method:8s} start={start} seed={seed} Delta={delta:6.3f}  test J_Q {j.mean():.3f}", flush=True)
 
-        for d in sorted((C.RUNS / "stage1").glob(f"{scenario}_s*")):
+        for d in ([] if only else sorted((C.RUNS / "stage1").glob(f"{scenario}_s*"))):
             add("stage1", d, C.DELTA0, seed=int(d.name.split("_s")[-1]))
-        for d in sorted((C.RUNS / "oracle").glob(f"{scenario}_d*_s*")):
+        for d in ([] if only else sorted((C.RUNS / "oracle").glob(f"{scenario}_d*_s*"))):
             m = re.match(rf"{scenario}_d([\d.]+)_s(\d+)", d.name)
             add("oracle", d, float(m.group(1)), seed=int(m.group(2)))
         pf = C.RUNS / "profile" / f"{scenario}_s1.json"
         s1 = C.RUNS / "stage1" / f"{scenario}_s1"
-        if pf.exists() and s1.exists():      # Stage-1 policy at the best Delta of its validation grid
+        if not only and pf.exists() and s1.exists():      # Stage-1 policy at the best Delta of its validation grid
             p = json.loads(pf.read_text())
             add("frozen_best", s1, float(p["grid"][int(np.argmin(p["mean"]))]), seed=1)
-        for d in sorted((C.RUNS / "oracle2").glob(f"{scenario}_d*_s*"), key=lambda p: float(p.name.split("_d")[1].split("_s")[0])):
+        for d in [] if only else sorted((C.RUNS / "oracle2").glob(f"{scenario}_d*_s*"), key=lambda p: float(p.name.split("_d")[1].split("_s")[0])):
             m = re.match(rf"{scenario}_d([\d.]+)_s(\d+)", d.name)
             if (d / "summary.json").exists():
                 add("oracle2", d, float(m.group(1)), seed=int(m.group(2)), actor="actor_best.pt")
                 add("oracle2_last", d, float(m.group(1)), seed=int(m.group(2)))
-        for folder in ("codesign", "codesign2", "codesign3", "codesignfd"):
+        for folder in ((only,) if only else ("codesign", "codesign2", "codesign3", "codesignfd", "codesignfd2")):
             for d in sorted((C.RUNS / folder).glob(f"{scenario}_start*_s*")):
                 m = re.match(rf"{scenario}_start([\d.]+)_s(\d+)", d.name)
                 sf = d / "summary.json"
@@ -79,7 +81,7 @@ def final_eval(scenario: str, workers: int = 2, n_test: int = 50) -> pd.DataFram
                     add(folder, d, float(sm["best_delta"]), start=float(m.group(1)), seed=int(m.group(2)),
                         actor="actor_best.pt")
                     add(folder + "_last", d, float(sm["final_delta"]), start=float(m.group(1)), seed=int(m.group(2)))
-        for stage in ("stage2", "stage3", "sf"):
+        for stage in (() if only else ("stage2", "stage3", "sf")):
             for d in sorted((C.RUNS / stage).glob(f"{scenario}_start*_s*")):
                 m = re.match(rf"{scenario}_start([\d.]+)_s(\d+)", d.name)
                 if (d / "actor_final.pt").exists():
@@ -87,6 +89,10 @@ def final_eval(scenario: str, workers: int = 2, n_test: int = 50) -> pd.DataFram
     df = pd.DataFrame(rows)
     out = C.RUNS / "final"
     out.mkdir(parents=True, exist_ok=True)
+    if only and (out / f"{scenario}.csv").exists():
+        old = pd.read_csv(out / f"{scenario}.csv")
+        old = old[~old.method.isin([only, only + "_last"])]
+        df = pd.concat([old, df], ignore_index=True)
     df.to_csv(out / f"{scenario}.csv", index=False)
     return df
 

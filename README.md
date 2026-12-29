@@ -44,7 +44,8 @@ python run.py oracle2 --scenario S --delta D --seed 1
 
 # co-design from six starts D0 = 2, 4, 6, 8, 10, 12
 python run.py codesign3  --scenario S --start D0 --seed 1     # PPO + EnvPG design gradient
-python run.py codesignfd --scenario S --start D0 --seed 1     # PPO + paired-FD design gradient
+python run.py codesignfd2 --scenario S --start D0 --seed 1    # PPO + paired-FD design gradient,
+                                                              # design step 0.5/(1 + j/2) at update j
 
 # held-out evaluation on 50 test seeds (writes runs/final/S.csv)
 python run.py final --scenario S
@@ -75,7 +76,7 @@ Lane-count study (Fig. 5), at half the main demand, scenario `nrn`, for `L` in `
 python run.py lanecheck  --scenario nrn --lanes L --scale 0.5
 python run.py stage1     --scenario nrn --lanes L --scale 0.5
 python run.py oracle2    --scenario nrn --lanes L --scale 0.5 --delta D
-python run.py codesignfd --scenario nrn --lanes L --scale 0.5 --start D0
+python run.py codesignfd2 --scenario nrn --lanes L --scale 0.5 --start D0
 python run.py final      --scenario nrn --lanes L --scale 0.5
 ```
 
@@ -85,7 +86,8 @@ Paper figures from the saved results (no simulation):
 python run.py paperfigs
 ```
 
-Commands not listed here (`stage2`, `stage3`, `codesign`, `codesign2`, `oracle`, `sf`,
+Commands not listed here (`stage2`, `stage3`, `codesign`, `codesign2`, `codesignfd` (constant design
+step), `oracle`, `sf`,
 `gradcheck`, `fdsplit`, `profile`, `p1`, `report`) belong to earlier stages of the study and are
 not needed for the paper's results.
 

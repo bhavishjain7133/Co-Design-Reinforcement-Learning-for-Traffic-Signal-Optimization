@@ -76,7 +76,7 @@ def run_envpg(scenario, stage, delta_init, seed, out_dir: Path, actor_init: Path
               beta_min=1e-3, val_every=5, n_val=10, fd_every=0, fd_h=1.0, n_fd=20, workers=2, critic_target="td",
               policy="auto", zeta_decay=None, zeta_opt="adam", step_clip=None, entropy_reg=False, ppo_ent=0.01,
               fixed_design=False, actor_anneal=False, ent_anneal=False, critic_reset=False,
-              design_grad="envpg", fd_design_every=5):
+              design_grad="envpg", fd_design_every=5, step_decay=None):
     """critic_target: "td" = Algorithm 1 (bootstrap at zeta_k); "mc" = Monte-Carlo return-to-go
     of the perturbed episode (no bootstrapping; diagnostic for the bias of the TD critic).
     policy: "auto" = frozen (stage 2) / EnvPG actor step (stage 3);
@@ -96,7 +96,9 @@ def run_envpg(scenario, stage, delta_init, seed, out_dir: Path, actor_init: Path
     critic_reset: a fresh critic (and target) every iteration, trained only on the current replay window.
     design_grad:  "envpg" (critic-based, Eq. 22) or "fd": paired finite difference [J(D+h)-J(D-h)]/2h of the
                   current policy on n_fd fresh training-traffic seeds, every fd_design_every iterations
-                  (no critic); the design step is taken only on those iterations."""
+                  (no critic); the design step is taken only on those iterations.
+    step_decay:   sgd only: design step size lr_zeta / (1 + j / step_decay), j = number of design steps already
+                  taken (Robbins-Monro: sum of steps infinite, sum of squares finite), so that Delta can settle."""
     assert stage in (2, 3)
     mode = policy if policy != "auto" else ("frozen" if stage == 2 else "envpg")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -118,6 +120,7 @@ def run_envpg(scenario, stage, delta_init, seed, out_dir: Path, actor_init: Path
     opt_z = torch.optim.Adam([zeta], lr=lr_zeta)
     lo, hi = C.DELTA_BOUNDS
     buf, hist, t0 = [], [], time.time()
+    n_design = 0                                     # design steps taken so far (for step_decay)
     best = [float("inf"), -1, float(delta_init)]     # co-design: best validation (J, k, Delta) and its policy
     cur = out_dir / "actor_current.pt"
     base = C.TRAIN_SEED0 + 100_000 * seed + 50_000 * stage + int(10 * delta_init) * 1_000
@@ -220,8 +223,13 @@ def run_envpg(scenario, stage, delta_init, seed, out_dir: Path, actor_init: Path
                         gp["lr"] = lr_zeta * zeta_decay / (zeta_decay + k - warmup)
                     rec["lr_zeta"] = opt_z.param_groups[0]["lr"]
                 if zeta_opt == "sgd":
+                    alpha = opt_z.param_groups[0]["lr"] if zeta_decay else lr_zeta   # zeta_decay now also applies here
+                    if step_decay:
+                        alpha = lr_zeta / (1.0 + n_design / step_decay)
+                    rec["alpha"] = alpha
+                    n_design += 1
                     with torch.no_grad():
-                        step = -lr_zeta * grad
+                        step = -alpha * grad
                         if step_clip:
                             step = float(np.clip(step, -step_clip, step_clip))
                         zeta.add_(step)

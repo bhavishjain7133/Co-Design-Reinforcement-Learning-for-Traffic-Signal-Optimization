@@ -1,6 +1,6 @@
 """Paper figures for an IEEE Transactions manuscript, drawn with matplotlib from the saved results only.
 
-  Fig. 1  Oracle landscape J*(Delta) per scenario, with the final designs of FD and EnvPG co-design.
+  Fig. 1  Oracle landscape J*(Delta) per scenario, with the final designs of FD (filled = converged) and EnvPG co-design.
   Fig. 2  PPO + FD co-design: design trajectories Delta_k and the FD gradient at each design step.
   Fig. 3  EnvPG design gradient against paired finite differences (fixed converged policy).
   Fig. 4  Stop-line setback: change of J_Q against d = 0 (validation profile, test check).
@@ -27,6 +27,7 @@ import matplotlib.pyplot as plt
 from . import config as C
 
 SCEN = ("nrn", "rush", "normal")
+FD = "codesignfd2"      # FD co-design with the decreasing design step (paper); "codesignfd" = constant step
 NAME = {"nrn": "Normal-rush-normal", "rush": "Rush", "normal": "Normal"}
 SHORT = {"nrn": "N-R-N", "rush": "Rush", "normal": "Normal"}
 COL = {"fd": "#1f4e9c", "envpg": "#c0392b", "oracle": "#333333", "ref": "#8c8c8c"}
@@ -86,6 +87,23 @@ def _finals(df, method):
     return df[df.method == method].groupby("start").agg(delta=("delta", "first"), J=("J_Q", "mean")).reset_index()
 
 
+def _converged(run_root: Path, sc: str, starts) -> np.ndarray:
+    """Convergence flag of each co-design run (summary.json, rule of Remark 1), in the order of starts."""
+    out = []
+    for st in starts:
+        f = run_root / f"{sc}_start{int(st)}_s1" / "summary.json"
+        out.append(bool(json.loads(f.read_text())["converged"]) if f.exists() else False)
+    return np.array(out, bool)
+
+
+def _scatter_fd(ax, fd, conv):
+    """Final FD co-design designs: filled = converged run, open = not converged."""
+    ax.scatter(fd.delta[conv], fd.J[conv], marker="o", s=20, color=COL["fd"], lw=0.9, zorder=6,
+               label="FD co-design, converged")
+    ax.scatter(fd.delta[~conv], fd.J[~conv], marker="o", s=20, facecolor="white", edgecolor=COL["fd"], lw=0.9,
+               zorder=6, label="FD co-design, not converged")
+
+
 def fig_landscape(root: Path, out: Path):
     fig, axs = plt.subplots(1, 3, figsize=(IEEE_W2, 2.35))
     for ax, sc, let in zip(axs, SCEN, "abc"):
@@ -99,11 +117,10 @@ def fig_landscape(root: Path, out: Path):
         if not b.empty:
             w = b[b.method == "webster_tod"]["J_Q"].mean()
             ax.axhline(w, color=COL["ref"], ls="--", lw=0.8, label="Webster (time of day)")
-        ev, fd = _finals(df, "codesign3_last"), _finals(df, "codesignfd_last")
+        ev, fd = _finals(df, "codesign3_last"), _finals(df, FD + "_last")
         ax.scatter(ev.delta, ev.J, marker="x", s=20, color=COL["envpg"], lw=0.9, zorder=5,
                    label="EnvPG co-design (final)")
-        ax.scatter(fd.delta, fd.J, marker="o", s=20, facecolor="none", edgecolor=COL["fd"], lw=0.9, zorder=6,
-                   label="FD co-design (final)")
+        _scatter_fd(ax, fd, _converged(root / "runs" / FD, sc, fd.start))
         ax.set_xlabel(r"Green step $\Delta$ (s)")
         ax.set_xticks([2, 4, 6, 8, 10, 12, 14])
         ax.margins(x=0.04, y=0.08)
@@ -111,7 +128,7 @@ def fig_landscape(root: Path, out: Path):
     axs[0].set_ylabel(r"Time-average queue $J_Q$ (veh)")
     h, l = axs[0].get_legend_handles_labels()
     fig.tight_layout(w_pad=1.0)
-    fig.legend(h, l, loc="lower center", ncol=4, bbox_to_anchor=(0.5, 1.0), handletextpad=0.4, columnspacing=1.4)
+    fig.legend(h, l, loc="lower center", ncol=3, bbox_to_anchor=(0.5, 1.0), handletextpad=0.4, columnspacing=1.4)
     _save(fig, out, "paper_fig1_landscape")
 
 
@@ -127,7 +144,7 @@ def _hist(root: Path, folder: str, sc: str):
 def fig_trajectories(root: Path, out: Path):
     fig, axs = plt.subplots(2, 3, figsize=(IEEE_W2, 4.1), sharex=True)
     for j, sc in enumerate(SCEN):
-        runs = _hist(root, "codesignfd", sc)
+        runs = _hist(root, FD, sc)
         df = _final(root / "runs" / "final" / f"{sc}.csv")
         m, _ = _curve(df) if not df.empty else (pd.Series(dtype=float), None)
         if len(m):
@@ -250,9 +267,8 @@ def fig_lanes(root: Path, out: Path, scale: str = "0.5"):
         b = _final(base / "baselines" / "nrn.csv")
         w = _best_webster(b)
         ax.axhline(w, color=COL["ref"], ls="--", lw=0.8, label="Best Webster plan")
-        fd = _finals(df, "codesignfd_last")
-        ax.scatter(fd.delta, fd.J, marker="o", s=20, facecolor="none", edgecolor=COL["fd"], lw=0.9, zorder=6,
-                   label="FD co-design (final)")
+        fd = _finals(df, FD + "_last")
+        _scatter_fd(ax, fd, _converged(base / FD, "nrn", fd.start))
         level[L] = (w, m.min())
         ax.set_xlabel(r"Green step $\Delta$ (s)")
         ax.set_xticks([2, 4, 6, 8, 10, 12, 14])
@@ -279,7 +295,7 @@ def fig_lanes(root: Path, out: Path, scale: str = "0.5"):
     _sub(cx, "(c) Queue level by layout")
     fig.tight_layout(w_pad=1.0)
     h, l = axs[0].get_legend_handles_labels()
-    fig.legend(h, l, loc="lower center", ncol=3, bbox_to_anchor=(0.36, 1.0), handletextpad=0.4, columnspacing=1.4)
+    fig.legend(h, l, loc="lower center", ncol=4, bbox_to_anchor=(0.36, 1.0), handletextpad=0.4, columnspacing=1.2)
     _save(fig, out, "paper_fig5_lanes")
 
 

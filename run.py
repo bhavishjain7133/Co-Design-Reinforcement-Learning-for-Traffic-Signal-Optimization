@@ -9,16 +9,17 @@ The commands behind the paper's results (README.md gives the full list with the 
     python run.py stage1     --scenario nrn                    # starting policy (cloning, DAgger, PPO)
     python run.py oracle2    --scenario nrn --delta 8          # PPO at a fixed Delta: J*(Delta)
     python run.py codesign3  --scenario nrn --start 2          # co-design, EnvPG design gradient
-    python run.py codesignfd --scenario nrn --start 2          # co-design, paired-FD design gradient
+    python run.py codesignfd2 --scenario nrn --start 2         # co-design, paired-FD gradient, decreasing step
     python run.py gradcheck2 --scenario nrn --delta 11         # EnvPG gradient vs FD, frozen policy
     python run.py soprofile  --scenario nrn --delta 11         # stop-line setback profile
     python run.py lanecheck  --scenario nrn --lanes 2 --scale 0.5   # lane-count study (also with
-                                                               # stage1, oracle2, codesignfd, final)
+                                                               # stage1, oracle2, codesignfd2, final)
     python run.py final      --scenario nrn                    # held-out evaluation, 50 test seeds
+    python run.py final      --scenario nrn --only codesignfd2 # evaluate one folder, keep the other rows
     python run.py paperfigs                                    # paper figures from saved results
 
 Other commands (smoke, p1, check, oracle, profile, gradcheck, fdsplit, stage2, stage3, codesign,
-codesign2, sf, report) belong to earlier stages of the study.
+codesign2, codesignfd (constant design step), sf, report) belong to earlier stages of the study.
 Add --workers N to use N CPU cores (default 2).
 """
 import argparse
@@ -34,7 +35,7 @@ sys.path.insert(0, str(ROOT / "src"))
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("cmd", choices=["smoke", "test", "p0", "p1", "baselines", "stage1", "check", "gradcheck", "fdsplit", "oracle", "profile",
-                                   "stage2", "stage3", "codesign", "codesign2", "codesign3", "codesignfd", "oracle2", "gradcheck2", "soprofile", "lanecheck", "paperfigs", "sf", "final", "report"])
+                                   "stage2", "stage3", "codesign", "codesign2", "codesign3", "codesignfd", "codesignfd2", "oracle2", "gradcheck2", "soprofile", "lanecheck", "paperfigs", "sf", "final", "report"])
     p.add_argument("--scenario", default="nrn")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--delta", type=float, default=5.0)
@@ -55,6 +56,7 @@ def main():
     p.add_argument("--lanes", type=int, choices=[1, 2, 3], default=None, help="lane-count study: lanes per approach")
     p.add_argument("--scale", type=float, default=None, help="lane-count study: demand scale (main study 0.7)")
     p.add_argument("--init", choices=["bc", "scratch"], default="bc", help="Stage-1 start: Webster-tracker cloning or random")
+    p.add_argument("--only", default=None, help="final: evaluate only this run folder (e.g. codesignfd2) and update its rows")
     a = p.parse_args()
 
     if a.cmd == "smoke":
@@ -193,13 +195,14 @@ def main():
         run_envpg(sc, 2, a.start, a.seed, C.RUNS / "codesign2" / tag, s1, iters=a.iters or 120,
                   fd_every=a.fd_every or 20, workers=w, policy="ppo", N=8, zeta_opt="sgd", lr_zeta=0.05,
                   step_clip=0.5, entropy_reg=True, ppo_ent=0.05, beta0=0.05, beta_anneal=0.98)
-    elif a.cmd == "codesignfd":
+    elif a.cmd in ("codesignfd", "codesignfd2"):
         # as codesign3 (same PPO learner, seeds, budget), but the design step uses the paired finite-difference
-        # gradient of the current policy (20 fresh traffic seeds, every 5 iterations) instead of the EnvPG critic
-        run_envpg(sc, 2, a.start, a.seed, C.RUNS / "codesignfd" / tag, s1, iters=a.iters or 120, fd_every=0,
+        # gradient of the current policy (20 fresh traffic seeds, every 5 iterations) instead of the EnvPG critic.
+        # codesignfd2: the same with a decreasing design step 0.5 / (1 + j/2), j = design steps taken (paper)
+        run_envpg(sc, 2, a.start, a.seed, C.RUNS / a.cmd / tag, s1, iters=a.iters or 120, fd_every=0,
                   workers=w, policy="ppo", N=8, zeta_opt="sgd", lr_zeta=0.5, step_clip=1.0, entropy_reg=True,
                   ppo_ent=0.05, beta0=0.05, beta_anneal=0.98, actor_anneal=True, ent_anneal=True,
-                  design_grad="fd", fd_design_every=5)
+                  design_grad="fd", fd_design_every=5, step_decay=2.0 if a.cmd == "codesignfd2" else None)
     elif a.cmd in ("codesign3", "oracle2"):
         # codesign3: as codesign2, with the policy step and entropy annealed so that the policy iterate settles.
         # oracle2:   the same learner, budget and seeds at a fixed Delta (no design step): J*(Delta).
@@ -216,7 +219,7 @@ def main():
     elif a.cmd == "sf":
         run_sf(sc, a.start, a.seed, C.RUNS / "sf" / tag, s1, workers=w)
     elif a.cmd == "final":
-        final.final_eval(sc, w)
+        final.final_eval(sc, w, only=a.only)
     elif a.cmd == "report":
         report.all_outputs()
 
